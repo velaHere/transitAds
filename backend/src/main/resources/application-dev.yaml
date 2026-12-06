@@ -27,7 +27,7 @@ app:
     root: ./data
   security:
     otp:
-      cache-key-prefix: ${OTP_CACHE_KEY_PREFIIX}
+      cache-key-prefix: ${OTP_CACHE_KEY_PREFIX}
       hashed-otp-field: ${OTP_HASHED_OTP_FIELD}
       attempts-field: ${OTP_ATTEMPTS_FIELD}
     cors:

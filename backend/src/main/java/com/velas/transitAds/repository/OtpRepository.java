@@ -2,6 +2,7 @@ package com.velas.transitAds.repository;
 
 import com.velas.transitAds.config.property.AppProperties;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -38,10 +39,13 @@ public class OtpRepository {
                     Long.class
             );
 
-    private final RedisTemplate<String, Object> template;
+    private final RedisTemplate<String, String> template;
 
     @Autowired
-    public OtpRepository(RedisTemplate<String, Object> template, AppProperties properties) {
+    public OtpRepository(
+            @Qualifier("otpRedisTemplate") RedisTemplate<String, String> template,
+            AppProperties properties
+    ) {
         this.template = template;
         this.keyPrefix = properties.security().otp().cacheKeyPrefix();
         this.hashedOtpField = properties.security().otp().hashedOtpField();
@@ -53,7 +57,7 @@ public class OtpRepository {
                 SAVE_OTP_SCRIPT,
                 List.of(keyPrefix + userID),
                 hashedOTP,
-                300,
+                "300",
                 hashedOtpField,
                 attemptsField
         );
@@ -84,7 +88,7 @@ public class OtpRepository {
                         resendUserHourly(userID),
                         resendIpHourly(ip)
                 ),
-                30, 5, 20, 3600
+                "30", "5", "20", "3600"
         );
     }
 
