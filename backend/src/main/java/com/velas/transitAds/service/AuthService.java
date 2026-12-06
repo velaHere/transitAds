@@ -15,15 +15,20 @@ import com.velas.transitAds.repository.CompanyRepository;
 import com.velas.transitAds.repository.DriverRepository;
 import com.velas.transitAds.repository.UserRepository;
 import jakarta.validation.constraints.NotNull;
+import lombok.extern.slf4j.Slf4j;
 import org.bson.types.ObjectId;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.*;
 
+@Slf4j
 @Service
 public class AuthService {
 
@@ -36,6 +41,7 @@ public class AuthService {
     private final AccessTokenService accessTokenService;
     private final BCryptPasswordEncoder encoder;
     private final String dummyPasswordHash;
+    private final WebSocketSessionEvictionService evictionService;
 
 
     @Autowired
@@ -47,7 +53,8 @@ public class AuthService {
             DriverRepository driverRepository,
             CookieService cookieService,
             BCryptPasswordEncoder encoder,
-            AccessTokenService accessTokenService
+            AccessTokenService accessTokenService,
+            WebSocketSessionEvictionService evictionService
     ){
         this.emailService = emailService;
         this.otpService = otpService;
@@ -58,65 +65,85 @@ public class AuthService {
         this.accessTokenService = accessTokenService;
         this.encoder = encoder;
         this.dummyPasswordHash = encoder.encode(UUID.randomUUID().toString());
+        this.evictionService = evictionService;
     }
 
-    public AuthResult registerDriver(@NotNull DriverRegisterRequest request) {
-        String normalizedEmail = normalizeEmail(request.email());
-        String normalizedPhone = request.phone().trim();
-        String normalizedVehicleNo = request.vehicleNo().trim().toUpperCase(Locale.ROOT);
+    @Transactional(
+            transactionManager = "mongoTransactionManager",
+            rollbackFor = Exception.class
+    )
+    public AuthResult registerDriver(
+            @NotNull DriverRegisterRequest request
+    ) {
 
-        if (userRepository.findByEmail(normalizedEmail).isPresent()) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "EMAIL_ALREADY_REGISTERED",
-                    "An account with this email already exists.",
-                    Map.of("email", "This email is already registered.")
-            );
-        }
+        String email = normalizeEmail(request.email());
+        String phone = request.phone().trim();
+        String vehicleNo = request.vehicleNo()
+                .trim()
+                .toUpperCase(Locale.ROOT);
 
-        if (driverRepository.existsByPhone(normalizedPhone)) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "PHONE_ALREADY_REGISTERED",
-                    "An account with this phone number already exists.",
-                    Map.of("phone", "This phone is already registered.")
-            );
-        }
+        String rawOtp = otpService.generateRawOtp();
 
-        if (driverRepository.existsByVehicleNo(normalizedVehicleNo)) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "VEHICLE_NO_ALREADY_REGISTERED",
-                    "A vehicle with this registration number already exists.",
-                    Map.of("vehicleNo", "This vehicle is already registered.")
-            );
-        }
-
-        User user = createBaseUser(normalizedEmail, request.password(), AccountType.DRIVER);
+        User user = createBaseUser(
+                email,
+                request.password(),
+                AccountType.DRIVER
+        );
 
         Driver driver = Driver.builder()
                 .id(user.getId())
                 .name(request.name().trim())
-                .phone(normalizedPhone)
+                .phone(phone)
                 .balance(0L)
-                .vehicle(Vehicle.valueOf(request.vehicle().trim().toUpperCase(Locale.ROOT)))
-                .vehicleNo(normalizedVehicleNo)
+                .vehicle(Vehicle.valueOf(
+                        request.vehicle().trim().toUpperCase(Locale.ROOT)
+                ))
+                .vehicleNo(vehicleNo)
                 .drivingLicenseUrl(request.drivingLicenseUrl().trim())
                 .rcUrl(request.rcUrl().trim())
                 .build();
 
-        userRepository.insert(user);
-        try {
-            driverRepository.insert(driver);
-        } catch (Exception ex) {
-            userRepository.deleteById(user.getId());
-            throw ex;
-        }
+        String userId = user.getId().toString();
 
-        String rawOTP = otpService.generateOTP(user.getId().toString());
-        emailService.sendVerificationEmail(user.getEmail(), rawOTP);
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status != STATUS_COMMITTED) {
+                            try {
+                                otpService.deleteOTP(userId);
+                            } catch (Exception e) {
+                                log.error(
+                                        "Failed to clean up registration OTP for user {}",
+                                        userId,
+                                        e
+                                );
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            emailService.sendVerificationEmail(user.getEmail(), rawOtp);
+                        } catch (Exception e) {
+                            log.error(
+                                    "Failed to send verification email to {}",
+                                    user.getEmail(),
+                                    e
+                            );
+                        }
+                    }
+                }
+        );
+
+        userRepository.insert(user);
+        driverRepository.insert(driver);
+
+        otpService.storeOtp(userId, rawOtp);
 
         String accessToken = accessTokenService.generateAccessToken(user.getEmail());
+
         ResponseCookie cookie = cookieService.generateCookie(driver.getId().toString());
 
         return new AuthResult(
@@ -125,6 +152,10 @@ public class AuthService {
         );
     }
 
+    @Transactional(
+            transactionManager = "mongoTransactionManager",
+            rollbackFor = Exception.class
+    )
     public AuthResult registerCompany(@NotNull CompanyRegisterRequest request) {
         String normalizedEmail = normalizeEmail(request.email());
         String normalizedPhone = request.phone().trim();
@@ -135,41 +166,8 @@ public class AuthService {
                 ? request.businessRegistrationNumber().trim().toUpperCase(Locale.ROOT)
                 : null;
 
-        if (userRepository.findByEmail(normalizedEmail).isPresent()) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "EMAIL_ALREADY_REGISTERED",
-                    "An account with this email already exists.",
-                    Map.of("email", "This email is already registered.")
-            );
-        }
 
-        if (companyRepository.existsByPhone(normalizedPhone)) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "PHONE_ALREADY_REGISTERED",
-                    "An account with this phone number already exists.",
-                    Map.of("phone", "This phone is already registered.")
-            );
-        }
-
-        if (normalizedRegNo != null && companyRepository.existsByBusinessRegistrationNumber(normalizedRegNo)) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "REGISTRATION_NUMBER_ALREADY_REGISTERED",
-                    "A business with this registration number already exists.",
-                    Map.of("businessRegistrationNumber", "This registration number is already registered.")
-            );
-        }
-
-        if (normalizedGstin != null && companyRepository.existsByGstin(normalizedGstin)) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    "GSTIN_ALREADY_REGISTERED",
-                    "A company with this GSTIN already exists.",
-                    Map.of("gstin", "This GSTIN is already registered.")
-            );
-        }
+        String rawOTP = otpService.generateRawOtp();
 
         User user = createBaseUser(normalizedEmail, request.password(), AccountType.COMPANY);
 
@@ -183,16 +181,45 @@ public class AuthService {
                 .balance(0L)
                 .build();
 
-        userRepository.insert(user);
-        try {
-            companyRepository.insert(company);
-        } catch (Exception ex) {
-            userRepository.deleteById(user.getId());
-            throw ex;
-        }
+        String userId = user.getId().toString();
 
-        String rawOTP = otpService.generateOTP(user.getId().toString());
-        emailService.sendVerificationEmail(user.getEmail(), rawOTP);
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status != STATUS_COMMITTED) {
+                            try {
+                                otpService.deleteOTP(userId);
+                            } catch (Exception e) {
+                                log.error(
+                                        "Failed to clean up registration OTP for user {}",
+                                        userId,
+                                        e
+                                );
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            emailService.sendVerificationEmail(user.getEmail(), rawOTP);
+                        } catch (Exception e) {
+                            log.error(
+                                    "Failed to send verification email to {}",
+                                    user.getEmail(),
+                                    e
+                            );
+                        }
+                    }
+                }
+        );
+
+        userRepository.insert(user);
+        companyRepository.insert(company);
+
+        otpService.storeOtp(userId, rawOTP);
 
         String accessToken = accessTokenService.generateAccessToken(user.getEmail());
         ResponseCookie cookie = cookieService.generateCookie(company.getId().toString());
@@ -240,6 +267,12 @@ public class AuthService {
         if(!user.getAccountType().equals(accountType)) {
             throw invalidCredentials();
         }
+
+        evictionService.evictUserSessions(
+                user.getEmail(),
+                "NEW_LOGIN",
+                "You have been logged in on another device. This session will be closed."
+        );
 
         return switch (user.getAccountType()) {
 
@@ -346,6 +379,11 @@ public class AuthService {
     @NotNull
     public ResponseCookie logout(@NotNull AuthenticatedUser user) {
         cookieService.invalidate(user.id());
+        evictionService.evictUserSessions(
+                user.getUsername(),
+                "LOGOUT",
+                "You have been logged out."
+        );
         accessTokenService.deleteJWT(user.email());
         return cookieService.getCleanCookie();
     }
@@ -431,7 +469,8 @@ public class AuthService {
             );
         }
 
-        String rawOtp = otpService.generateOTP(user.id());
+        String rawOtp = otpService.generateRawOtp();
+        otpService.storeOtp(user.id(), rawOtp);
         emailService.sendVerificationEmail(user.email(), rawOtp);
     }
 }

@@ -31,11 +31,13 @@ public class OtpService {
         this.secretKeySpec = new SecretKeySpec(secretBytes, HMAC_ALGORITHM);
     }
 
-    public String generateOTP(String userID) {
-        String otp = String.format("%06d", random.nextInt(1_000_000));
-        String hashedOTP = hashOtp(userID, otp);
-        otpRepository.saveHashedOTP(userID, hashedOTP);
-        return otp;
+    public String generateRawOtp() {
+       return String.format("%06d", random.nextInt(1_000_000));
+    }
+
+    public void storeOtp(String userId, String otp) {
+        String hashedOTP = hashOtp(userId, otp);
+        otpRepository.saveHashedOTP(userId, hashedOTP);
     }
 
     public boolean verifyOtp(String userID, String rawOtp) {

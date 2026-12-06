@@ -33,6 +33,8 @@ public class SpringSecurity {
                                 "/auth/login/driver",
                                 "/auth/login/company",
                                 "/auth/refresh",
+                                "/ws/**",
+                                "/ws",
                                 "/health-check"
                         ).permitAll()
                         .anyRequest().authenticated()
