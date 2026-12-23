@@ -3,11 +3,13 @@ package com.velas.transitAds.dto.response;
 import com.velas.transitAds.entity.Driver;
 import com.velas.transitAds.entity.User;
 
+import java.math.BigDecimal;
+
 public record DriverAuthResponse(
         String name,
         String email,
         String phone,
-        long balance,
+        BigDecimal balance,
         String vehicle,
         String vehicleNo,
         String drivingLicense,

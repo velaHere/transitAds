@@ -53,7 +53,7 @@ public class WebSocketLifecycleListener {
                 user.accountType()
         );
 
-        log.info(
+        log.warn(
                 "WebSocket connected: user={}, accountType={}, sessionId={}, userSessions={}, totalActive={}",
                 user.getUsername(),
                 user.accountType(),
@@ -67,14 +67,14 @@ public class WebSocketLifecycleListener {
     public void handleSessionDisconnect(SessionDisconnectEvent event) {
         String sessionId = event.getSessionId();
         sessionRegistry.unregister(sessionId).ifPresentOrElse(
-                removed -> log.info(
+                removed -> log.warn(
                         "WebSocket disconnected: user={}, sessionId={}, closeStatus={}, totalActive={}",
                         removed.username(),
                         sessionId,
                         event.getCloseStatus(),
                         sessionRegistry.getActiveSessionCount()
                 ),
-                () -> log.debug(
+                () -> log.warn(
                         "Disconnect for unregistered/rejected WebSocket session: sessionId={}, closeStatus={}",
                         sessionId,
                         event.getCloseStatus()
