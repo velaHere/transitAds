@@ -7,6 +7,8 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
+import java.math.BigDecimal;
+
 @Getter
 @Setter
 @Builder
@@ -19,7 +21,7 @@ public class Driver {
     private String name;
     @Indexed(unique = true)
     private String phone;
-    private long balance;
+    private BigDecimal balance;
     private Vehicle vehicle;
     @Indexed(unique = true)
     private String vehicleNo;

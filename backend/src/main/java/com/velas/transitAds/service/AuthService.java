@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 @Slf4j
@@ -42,7 +43,6 @@ public class AuthService {
     private final BCryptPasswordEncoder encoder;
     private final String dummyPasswordHash;
     private final WebSocketSessionEvictionService evictionService;
-
 
     @Autowired
     public AuthService(
@@ -94,7 +94,7 @@ public class AuthService {
                 .id(user.getId())
                 .name(request.name().trim())
                 .phone(phone)
-                .balance(0L)
+                .balance(BigDecimal.ZERO)
                 .vehicle(Vehicle.valueOf(
                         request.vehicle().trim().toUpperCase(Locale.ROOT)
                 ))
@@ -178,7 +178,7 @@ public class AuthService {
                 .businessType(request.businessType())
                 .businessRegistrationNumber(normalizedRegNo)
                 .gstin(normalizedGstin)
-                .balance(0L)
+                .balance(BigDecimal.ZERO)
                 .build();
 
         String userId = user.getId().toString();
@@ -317,13 +317,6 @@ public class AuthService {
     }
 
     public AuthResult refresh(String cookie) {
-        if(cookie == null || cookie.isBlank())
-            throw new ApiException(
-                    HttpStatus.UNAUTHORIZED,
-                    "MISSING_SESSION_COOKIE",
-                    "Refresh cookie is required",
-                    Map.of()
-            );
 
         String userId = cookieService.verifyAndGetUserId(cookie);
         if (userId == null || !ObjectId.isValid(userId)) {

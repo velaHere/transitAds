@@ -4,6 +4,8 @@ import com.velas.transitAds.core.domain.BusinessType;
 import com.velas.transitAds.entity.Company;
 import com.velas.transitAds.entity.User;
 
+import java.math.BigDecimal;
+
 public record CompanyAuthResponse(
         String companyName,
         String email,
@@ -11,7 +13,7 @@ public record CompanyAuthResponse(
         BusinessType businessType,
         String businessRegistrationNumber,
         String gstin,
-        long balance,
+        BigDecimal balance,
         boolean verified,
         String accessToken
 ) implements AuthResponse {
